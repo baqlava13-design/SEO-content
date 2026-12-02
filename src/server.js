@@ -53,6 +53,7 @@ app.get('/api/admin/backup',googleGuard,async(_req,res)=>{
  finally{rmSync(temp,{recursive:true,force:true})}
 });
 
+
 app.get('/api/google/status',(_req,res)=>{try{res.json({...googleAccountsStatus(),adminKeyRequired:true})}catch(e){res.status(500).json({error:e.message})}});
 app.get('/api/google/connect',googleGuard,(req,res)=>{try{res.json({url:beginGoogleConnect()})}catch(e){res.status(400).json({error:e.message})}});
 app.get('/api/google/callback',async(req,res)=>{try{await finishGoogleConnect(req.query.code,req.query.state);res.type('html').send('<h2>Google account connected.</h2><p>Return to SEO Content Engine and refresh.</p>')}catch(e){res.status(400).type('text').send('Google connection failed: '+e.message)}});
@@ -106,21 +107,31 @@ app.get('/api/growth/projects/:id',(req,res)=>{try{res.json(getProject(req.param
 app.delete('/api/growth/projects/:id',googleGuard,(req,res)=>{try{res.json(deleteProject(req.params.id))}catch(e){res.status(404).json({error:e.message})}});
 app.patch('/api/growth/projects/:id/name',googleGuard,(req,res)=>{try{const p=getProject(req.params.id);const name=String(req.body?.name||'').trim();if(!name||name.length>100)throw Error('Project name must be 1–100 characters');p.name=name;res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 // Website-first project setup: no seed keyword is required.
-app.post('/api/workspace/projects',async(req,res)=>{
+// V3.5: persist project context before any paid AI research.
+app.post('/api/workspace/projects',(req,res)=>{
  try{
  const projectType=req.body?.projectType==='new'?'new':'existing';
  const website=String(req.body?.website||'').trim()?cleanWebsite(String(req.body.website).trim()):'';
  if(projectType==='existing'&&!website)throw Error('Website URL is required for an existing website');
  const businessDescription=String(req.body?.businessDescription||'').trim().slice(0,2000);
  if(projectType==='new'&&businessDescription.length<15)throw Error('Describe the business and its services (at least 15 characters)');
- const name=String(req.body?.name||'').trim().slice(0,100)|| (website?new URL(website).hostname:'New SEO website');
+ const name=String(req.body?.name||'').trim().slice(0,100)||(website?new URL(website).hostname:'New SEO website');
  const market=String(req.body?.market||'Netherlands / Dutch').slice(0,120);
  const audience=String(req.body?.audience||'').slice(0,500);
+ // Existing websites have one canonical project; resume rather than duplicate.
+ const canonical=website?new URL(website).hostname.toLowerCase().replace(/^www\./,''):'';
+ const existing=canonical&&listProjects().find(p=>p.website&&new URL(p.website).hostname.toLowerCase().replace(/^www\./,'')===canonical);
+ if(existing)return res.json({project:getProject(existing.id),resumed:true});
  const id=slug(name).slice(0,55)+'-'+crypto.randomUUID().slice(0,8);
- const task={id:crypto.randomUUID(),status:'running',step:'Discovering candidate topics and drafting site architecture'};
- tasks.set(task.id,task);res.status(202).json({id:task.id,projectId:id});
- (async()=>{try{const map=await buildMap({website,seedKeywords:[],market,audience,businessDescription});const p=saveProject({id,name,projectType,website,businessDescription,seedKeywords:[],market,audience,brandFacts:'',researchCaveat:'AI topic discovery only: no crawl, GSC, verified search volumes or SERP gap audit has been performed.',architectureApproved:false,...map});Object.assign(task,{status:'complete',step:'Proposed architecture ready for review',project:p})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
+ const project=saveProject({id,name,projectType,website,businessDescription,market,audience,seedKeywords:[],brandFacts:'',pages:[],menu:[],strategy:'',architectureApproved:false,workflowStage:'analysis',researchCaveat:'Research has not yet been performed. No site crawl, GSC or SERP benchmark is implied.'});
+ res.status(201).json({project,resumed:false});
  }catch(e){res.status(400).json({error:e.message})}
+});
+// Explicit, opt-in topic discovery on an existing project. Never overwrite saved pages.
+app.post('/api/workspace/projects/:id/discover',(req,res)=>{
+ let project;try{project=getProject(req.params.id);if(project.pages?.length)throw Error('This project already has a topical map. Existing content was not replaced.')}catch(e){return res.status(400).json({error:e.message})}
+ const task={id:crypto.randomUUID(),status:'running',step:'Discovering candidate topics (AI hypotheses)'};tasks.set(task.id,task);res.status(202).json({id:task.id});
+ (async()=>{try{const map=await buildMap({website:project.website,seedKeywords:[],market:project.market,audience:project.audience,businessDescription:project.businessDescription});const latest=getProject(project.id);if(latest.pages?.length)throw Error('Project now has pages; refusing to overwrite');Object.assign(latest,map,{workflowStage:'architecture',architectureApproved:false});saveProject(latest);Object.assign(task,{status:'complete',step:'Candidate topical map ready (not SERP validated)',project:latest})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
 });
 app.patch('/api/growth/projects/:id/approval',(req,res)=>{try{const p=getProject(req.params.id);p.architectureApproved=req.body?.approved===true;res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 
