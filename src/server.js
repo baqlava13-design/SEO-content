@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
-import {crawlSite} from './site-crawler.js';
+import {crawlSite,discoverSitemap} from './site-crawler.js';
 import cors from 'cors';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,6 +69,25 @@ app.post('/api/google/keyword-ideas',googleGuard,async(req,res)=>{try{if(!proces
 app.post('/api/growth/projects/:id/crawl',googleGuard,async(req,res)=>{
  try{const p=getProject(req.params.id);if(!p.website)throw Error('Project has no website');
  const result=await crawlSite(p.website,{limit:30});res.json(result);
+ }catch(e){res.status(400).json({error:e.message})}
+});
+app.post('/api/growth/projects/:id/sitemap',googleGuard,async(req,res)=>{
+ try{const p=getProject(req.params.id);if(!p.website)throw Error('Project has no website');res.json(await discoverSitemap(p.website))}
+ catch(e){res.status(400).json({error:e.message})}
+});
+app.patch('/api/growth/projects/:id/seo-decisions',googleGuard,(req,res)=>{
+ try{
+  const p=getProject(req.params.id),decisions=req.body?.decisions;
+  if(!decisions||typeof decisions!=='object'||Array.isArray(decisions))throw Error('Invalid decisions');
+  const allowed=new Set(['Keep','Optimize','Merge','Create','Defer']);
+  const next={...(p.seoDecisions||{})};
+  for(const [id,d] of Object.entries(decisions)){
+   if(!p.pages.some(page=>page.id===id))throw Error('Unknown page: '+id);
+   if(d===null){delete next[id];continue}
+   if(!d||!allowed.has(d.action)||typeof d.notes!=='string'||d.notes.length>500||typeof d.targetUrl!=='string'||d.targetUrl.length>500)throw Error('Invalid decision');
+   next[id]={action:d.action,notes:d.notes,targetUrl:d.targetUrl,reviewedAt:new Date().toISOString()};
+  }
+  p.seoDecisions=next;res.json({decisions:saveProject(p).seoDecisions||{}});
  }catch(e){res.status(400).json({error:e.message})}
 });
 app.get('/api/health',(_req,res)=>res.json({ok:true}));

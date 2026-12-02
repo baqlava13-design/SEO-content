@@ -33,3 +33,27 @@ export async function crawlSite(website,{limit=30}={}){
  }
  return {website:start.origin,scannedAt:new Date().toISOString(),pages,errors,limit,partial:queue.length>0||errors.length>0,note:'Bounded HTML link crawl, not a complete crawl or Google index coverage report. Robots directives are reported, not enforced; run only on sites you are authorized to audit.'};
 }
+
+// Bounded same-host sitemap discovery. This is URL inventory, not index verification.
+export async function discoverSitemap(website){
+ const start=new URL(website);if(start.protocol!=='https:'||(start.port&&start.port!=='443'))throw Error('HTTPS website required');
+ const host=start.hostname.toLowerCase();await validateHost(host);
+ const queue=[new URL('/sitemap.xml',start.origin).href,new URL('/sitemap_index.xml',start.origin).href];
+ const visited=new Set(),urls=new Set(),errors=[];
+ while(queue.length&&visited.size<6&&urls.size<500){
+  const url=queue.shift();if(visited.has(url))continue;visited.add(url);
+  try{
+   await validateHost(host);
+   const response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(8000),headers:{'user-agent':'SEOContentEngineSiteAudit/1.0','accept':'application/xml,text/xml'}});
+   if(!response.ok)throw Error('HTTP '+response.status);
+   const ct=response.headers.get('content-type')||'';
+   if(!/xml|text\/plain/i.test(ct))throw Error('Not XML');
+   if(Number(response.headers.get('content-length')||0)>1_000_000)throw Error('Sitemap too large');
+   const body=await response.text();if(body.length>1_000_000)throw Error('Sitemap too large');
+   const $=cheerio.load(body,{xmlMode:true});
+   $('sitemap > loc').each((_,e)=>{try{const u=new URL($(e).text().trim());if(u.protocol==='https:'&&u.hostname.toLowerCase()===host&&!u.port&&queue.length<12)queue.push(u.href)}catch{}});
+   $('url > loc').each((_,e)=>{try{const u=new URL($(e).text().trim());if(u.protocol==='https:'&&u.hostname.toLowerCase()===host&&!u.port&&urls.size<500)urls.add(canonical(u.href))}catch{}});
+  }catch(e){errors.push({url,error:String(e.message).slice(0,120)})}
+ }
+ return {urls:[...urls],sitemapsChecked:[...visited],errors,limited:urls.size>=500||queue.length>0,note:'Sitemap URLs are declarations, not proof of page existence or Google indexing.'};
+}
