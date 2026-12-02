@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {googleStatus,googleAuthorize,googleCallback,searchConsole,keywordIdeas,research,evaluateDraft} from './intelligence.js';
-import {listProjects,getProject,saveProject,buildMap,writePage,cleanWebsite} from './growth.js';
+import {listProjects,getProject,saveProject,buildMap,writePage,cleanWebsite,planArchitecture} from './growth.js';
 import { dbOpen, serp, page, analyze, generateBrief, renderBrief, scoreDraft, slug } from './core.js';
 const app=express();
 app.disable('x-powered-by');
@@ -75,12 +75,29 @@ app.post('/api/growth/projects',async(req,res)=>{
  (async()=>{try{const map=await buildMap({website,seedKeywords,market,audience});const p=saveProject({id,website,seedKeywords,market,audience,brandFacts,...map});Object.assign(task,{status:'complete',step:'Map ready',project:p})}catch(e){console.error('Growth map failed',e);Object.assign(task,{status:'error',error:e.message})}})();
  }catch(e){res.status(400).json({error:e.message})}
 });
+app.post('/api/growth/projects/:id/architecture',(req,res)=>{
+ let project;try{project=getProject(req.params.id)}catch(e){return res.status(404).json({error:e.message})}
+ const existingUrls=String(req.body?.existingUrls||'').split(/[\n,]/).map(s=>s.trim()).filter(Boolean).slice(0,150);
+ const task={id:crypto.randomUUID(),status:'running',step:'Reviewing topical gaps, existing URLs and metadata'};tasks.set(task.id,task);res.status(202).json({id:task.id});
+ (async()=>{try{const plan=await planArchitecture(project,existingUrls);project.existingUrls=existingUrls;project.architecture=plan;for(const proposed of plan.pages){const pg=project.pages.find(p=>p.id===proposed.id);if(!pg)continue;pg.plannedH1=proposed.h1;pg.plannedSeoTitle=proposed.seoTitle;pg.plannedMetaDescription=proposed.metaDescription;pg.gapAction=proposed.action;pg.targetUrl=proposed.targetUrl;pg.topicGaps=proposed.topicGaps;pg.gapReason=proposed.reason;pg.internalLinkSuggestions=proposed.internalLinkSuggestions}saveProject(project);Object.assign(task,{status:'complete',step:'Architecture review ready',project})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
+});
 app.post('/api/growth/projects/:id/pages/:pageId/research',(req,res)=>{
  let p;try{p=getProject(req.params.id);if(!p.pages.some(x=>x.id===req.params.pageId))throw Error('Page not found')}catch(e){return res.status(404).json({error:e.message})}
  const task={id:crypto.randomUUID(),status:'running',step:'Benchmarking Google competitors and buyer questions'};tasks.set(task.id,task);res.status(202).json({id:task.id});
  (async()=>{try{const pg=p.pages.find(x=>x.id===req.params.pageId);const result=await research(pg.primaryKeyword);pg.benchmark=result;pg.quality=pg.content?evaluateDraft(pg.content,result):null;saveProject(p);Object.assign(task,{status:'complete',step:'Research ready',project:p})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
 });
-app.patch('/api/growth/projects/:id', (req,res)=>{try{const p=getProject(req.params.id);const updates=req.body||{};if(typeof updates.brandFacts==='string')p.brandFacts=updates.brandFacts.slice(0,4000);if(Array.isArray(updates.pages)){for(const u of updates.pages){const page=p.pages.find(x=>x.id===u.id);if(page){if(u.status==='approved'&&(!page.content||!page.editorNotes?.trim()))throw Error('Review and edit content; record human editorial sign-off before approval');for(const key of ['title','primaryKeyword','url','status','priority','content','editorNotes'])if(u[key]!==undefined)page[key]=u[key]}}}res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
+// One-click production workflow: reuse the existing benchmark unless explicitly refreshed.
+app.post('/api/growth/projects/:id/pages/:pageId/produce',(req,res)=>{
+ let project;try{project=getProject(req.params.id);if(!project.pages.some(x=>x.id===req.params.pageId))throw Error('Page not found')}catch(e){return res.status(404).json({error:e.message})}
+ const task={id:crypto.randomUUID(),status:'running',step:'Preparing competitor benchmark'};tasks.set(task.id,task);res.status(202).json({id:task.id});
+ (async()=>{try{const pg=project.pages.find(x=>x.id===req.params.pageId);
+  if(!pg.benchmark||req.body?.refreshResearch===true){task.step='Researching ranking pages and AEO questions';pg.benchmark=await research(pg.primaryKeyword);saveProject(project)}
+  task.step='Writing SEO + AEO content';const output=await writePage(project,pg);
+  Object.assign(pg,{content:output.markdown,seoTitle:output.seoTitle,metaDescription:output.metaDescription,faq:output.faq,verificationNotes:output.verificationNotes,quality:output.quality,status:'draft',editorNotes:''});
+  saveProject(project);Object.assign(task,{status:'complete',step:'Draft ready for human review',project,selectedPageId:pg.id});
+ }catch(e){console.error('Produce page failed',e);Object.assign(task,{status:'error',error:e.message})}})();
+});
+app.patch('/api/growth/projects/:id', (req,res)=>{try{const p=getProject(req.params.id);const updates=req.body||{};if(typeof updates.brandFacts==='string')p.brandFacts=updates.brandFacts.slice(0,4000);if(Array.isArray(updates.pages)){for(const u of updates.pages){const page=p.pages.find(x=>x.id===u.id);if(page){if(u.status==='approved'&&(!page.content||!page.editorNotes?.trim()))throw Error('Review and edit content; record human editorial sign-off before approval');for(const key of ['title','primaryKeyword','url','status','priority','content','editorNotes','plannedH1','plannedSeoTitle','plannedMetaDescription','gapAction','targetUrl'])if(u[key]!==undefined)page[key]=u[key]}}}res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/growth/projects/:id/pages/:pageId/generate',(req,res)=>{
  let p;try{p=getProject(req.params.id);if(!p.pages.some(x=>x.id===req.params.pageId))throw Error('Page not found')}catch(e){return res.status(404).json({error:e.message})}
  const task={id:crypto.randomUUID(),status:'running',step:'Writing full SEO page'};tasks.set(task.id,task);res.status(202).json({id:task.id});
