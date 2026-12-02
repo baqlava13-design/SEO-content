@@ -195,6 +195,44 @@ app.post('/api/growth/projects/:id/pages/:pageId/produce',(req,res)=>{
   saveProject(project);Object.assign(task,{status:'complete',step:'Draft ready for human review',project,selectedPageId:pg.id});
  }catch(e){console.error('Produce page failed',e);Object.assign(task,{status:'error',error:e.message})}})();
 });
+// V3.5 Step 3B: explicit evidence-based generation; never silently overwrite an existing page.
+app.post('/api/growth/projects/:id/pages/:pageId/generate-evidence',googleGuard,(req,res)=>{
+ let project,page,mode,decision,existingText,gscEvidence;
+ try{
+  project=getProject(req.params.id);page=project.pages.find(x=>x.id===req.params.pageId);
+  if(!page)throw Error('Page not found');
+  if(project.architectureApproved===false)throw Error('Approve architecture before generating');
+  if(!String(page.contentBrief||'').trim())throw Error('Save the Content Intelligence Brief first');
+  decision=project.seoDecisions?.[page.id]||null;
+  mode=String(req.body?.mode||'').toLowerCase();
+  if(!['create','optimize'].includes(mode))throw Error('Select Create or Optimize');
+  if(decision?.action?.toLowerCase()==='keep')throw Error('Editorial decision is Keep. Change the decision before generating new content.');
+  if(decision?.action?.toLowerCase()==='defer'||decision?.action?.toLowerCase()==='merge')throw Error('Resolve the editorial decision before generating.');
+  if(decision?.action&&decision.action.toLowerCase()!==mode)throw Error('Generation mode must match the saved editorial decision');
+  if(page.content)throw Error('This page already has a saved draft. Export or remove it manually before generating again.');
+  existingText=String(req.body?.existingText||'').trim();
+  if(mode==='optimize'&&existingText.length<100)throw Error('Paste at least 100 characters of existing page content before optimizing');
+  if(existingText.length>35000)throw Error('Existing content must be under 35,000 characters');
+  const rows=Array.isArray(req.body?.gscRows)?req.body.gscRows:[];
+  gscEvidence=rows.filter(x=>String(x.keyword||'').toLowerCase()===String(page.primaryKeyword||'').toLowerCase()).slice(0,10).map(x=>({keyword:String(x.keyword).slice(0,160),clicks:Number(x.clicks)||0,impressions:Number(x.impressions)||0,position:Number(x.position)||0}));
+ }catch(e){return res.status(400).json({error:e.message})}
+ const task={id:crypto.randomUUID(),status:'running',step:'Preparing evidence-based draft'};tasks.set(task.id,task);res.status(202).json({id:task.id});
+ (async()=>{try{
+  if(!page.benchmark){task.step='Researching SERP competitors';page.benchmark=await research(page.primaryKeyword);saveProject(project)}
+  task.step='Writing from saved brief and evidence';
+  const output=await writePage(project,page,{mode,editorialDecision:decision,gscEvidence,existingText});
+  // Re-read before saving to prevent accidental overwrite of an editor's concurrent work.
+  const latest=getProject(project.id),current=latest.pages.find(x=>x.id===page.id);
+  if(!current||current.content)throw Error('Page changed while generating; draft not saved to prevent overwrite');
+  if(current.contentBrief!==page.contentBrief)throw Error('Brief changed during generation; draft not saved');
+  Object.assign(current,{content:output.markdown,seoTitle:output.seoTitle,metaDescription:output.metaDescription,faq:output.faq,
+   verificationNotes:output.verificationNotes,quality:output.quality,status:'draft',editorNotes:'',
+   generationEvidence:{generatedAt:new Date().toISOString(),mode,briefUsed:true,serpCompetitors:page.benchmark?.analyzed||0,
+    gscMatchingRows:gscEvidence.length,brandFactsProvided:!!String(project.brandFacts||'').trim(),existingTextProvided:!!existingText,
+    limitations:['SERP benchmark is not verified company information','Generated claims require human review']}});
+  saveProject(latest);Object.assign(task,{status:'complete',step:'Draft ready for human review',project:latest,selectedPageId:current.id});
+ }catch(e){console.error('Evidence generation failed',e);Object.assign(task,{status:'error',step:'Failed',error:e.message})}})();
+});
 app.patch('/api/growth/projects/:id', (req,res)=>{try{const p=getProject(req.params.id);const updates=req.body||{};if(typeof updates.brandFacts==='string')p.brandFacts=updates.brandFacts.slice(0,4000);if(Array.isArray(updates.pages)){for(const u of updates.pages){const page=p.pages.find(x=>x.id===u.id);if(page){if(u.status==='approved'&&(!page.content||!page.editorNotes?.trim()))throw Error('Review and edit content; record human editorial sign-off before approval');for(const key of ['title','primaryKeyword','url','status','priority','content','editorNotes','plannedH1','plannedSeoTitle','plannedMetaDescription','gapAction','targetUrl','contentBrief'])if(u[key]!==undefined)page[key]=u[key]}}}res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/growth/projects/:id/pages/:pageId/generate',(req,res)=>{
  let p;try{p=getProject(req.params.id);if(!p.pages.some(x=>x.id===req.params.pageId))throw Error('Page not found')}catch(e){return res.status(404).json({error:e.message})}
