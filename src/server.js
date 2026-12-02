@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {googleStatus,googleAuthorize,googleCallback,searchConsole,keywordIdeas,research,evaluateDraft} from './intelligence.js';
-import {listProjects,getProject,saveProject,buildMap,writePage,cleanWebsite,planArchitecture} from './growth.js';
+import {listProjects,getProject,saveProject,deleteProject,buildMap,writePage,cleanWebsite,planArchitecture} from './growth.js';
 import {googleAccountsStatus,beginGoogleConnect,finishGoogleConnect,listGoogleProperties,googleSearchData,removeGoogleAccount,migrateLegacyGoogleAccount} from './google-accounts.js';
 import { dbOpen, serp, page, analyze, generateBrief, renderBrief, scoreDraft, slug } from './core.js';
 const app=express();
@@ -69,6 +69,28 @@ app.post('/api/score',(req,res)=>{try{const keyword=cleanKeyword(req.body?.keywo
 // Growth projects are stored on the existing Railway DATA_DIR volume.
 app.get('/api/growth/projects',(_req,res)=>{try{res.json(listProjects())}catch(e){res.status(500).json({error:e.message})}});
 app.get('/api/growth/projects/:id',(req,res)=>{try{res.json(getProject(req.params.id))}catch(e){res.status(404).json({error:e.message})}});
+
+// V3.4: destructive actions require the existing admin API key.
+app.delete('/api/growth/projects/:id',googleGuard,(req,res)=>{try{res.json(deleteProject(req.params.id))}catch(e){res.status(404).json({error:e.message})}});
+app.patch('/api/growth/projects/:id/name',googleGuard,(req,res)=>{try{const p=getProject(req.params.id);const name=String(req.body?.name||'').trim();if(!name||name.length>100)throw Error('Project name must be 1–100 characters');p.name=name;res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
+// Website-first project setup: no seed keyword is required.
+app.post('/api/workspace/projects',async(req,res)=>{
+ try{
+ const projectType=req.body?.projectType==='new'?'new':'existing';
+ const website=projectType==='existing'?cleanWebsite(String(req.body?.website||'')):'';
+ const businessDescription=String(req.body?.businessDescription||'').trim().slice(0,2000);
+ if(projectType==='new'&&businessDescription.length<15)throw Error('Describe the business and its services (at least 15 characters)');
+ const name=String(req.body?.name||'').trim().slice(0,100)|| (website?new URL(website).hostname:'New SEO website');
+ const market=String(req.body?.market||'Netherlands / Dutch').slice(0,120);
+ const audience=String(req.body?.audience||'').slice(0,500);
+ const id=slug(name).slice(0,55)+'-'+crypto.randomUUID().slice(0,8);
+ const task={id:crypto.randomUUID(),status:'running',step:'Discovering candidate topics and drafting site architecture'};
+ tasks.set(task.id,task);res.status(202).json({id:task.id,projectId:id});
+ (async()=>{try{const map=await buildMap({website,seedKeywords:[],market,audience,businessDescription});const p=saveProject({id,name,projectType,website,businessDescription,seedKeywords:[],market,audience,brandFacts:'',researchCaveat:'AI topic discovery only: no crawl, GSC, verified search volumes or SERP gap audit has been performed.',architectureApproved:false,...map});Object.assign(task,{status:'complete',step:'Proposed architecture ready for review',project:p})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
+ }catch(e){res.status(400).json({error:e.message})}
+});
+app.patch('/api/growth/projects/:id/approval',(req,res)=>{try{const p=getProject(req.params.id);p.architectureApproved=req.body?.approved===true;res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
+
 app.post('/api/growth/projects',async(req,res)=>{
  try{
  const website=cleanWebsite(String(req.body?.website||''));
