@@ -1,0 +1,50 @@
+import React,{useEffect,useMemo,useState} from 'react';
+
+// A source-aware editorial briefing, not a claim that AI or SERP analysis has run.
+export default function ContentIntelligenceBrief({project,page,gsc,onSave}){
+ const decision=project?.seoDecisions?.[page?.id];
+ const gscRows=(gsc?.rows||[]).filter(r=>String(r.keyword||'').toLowerCase()===String(page?.primaryKeyword||'').toLowerCase());
+ const benchmark=page?.benchmark;
+ const facts=String(project?.brandFacts||'').trim();
+ const evidence=useMemo(()=>[
+  {name:'Project and topical map',ready:!!page,detail:page?.primaryKeyword||'No keyword'},
+  {name:'Editorial SEO decision',ready:!!decision,detail:decision?decision.action+' · '+(decision.targetUrl||page.url):'Not reviewed'},
+  {name:'Google Search Console (matching query)',ready:gscRows.length>0,detail:gscRows.length?gscRows.length+' matching query rows':'No matching query data loaded'},
+  {name:'SERP competitor benchmark',ready:!!benchmark?.analyzed,detail:benchmark?.analyzed?benchmark.analyzed+' competitors analyzed':'Run Research competitors & AEO questions'},
+  {name:'Verified business facts (user supplied)',ready:!!facts,detail:facts?'Business facts entered; human verification still required':'Add verified business facts to the project'},
+  {name:'Live page content',ready:false,detail:'Crawler extracts metadata, not full source content; review existing text before rewriting'}
+ ],[page,decision,gscRows.length,benchmark,facts]);
+ const proposed=useMemo(()=>{
+  const lines=[
+   '# Content Intelligence Brief — '+(page?.title||''),
+   'Target URL: '+(decision?.targetUrl||page?.targetUrl||page?.url||''),
+   'Primary keyword: '+(page?.primaryKeyword||''),
+   'Search intent (project hypothesis): '+(page?.intent||'Needs editorial validation'),
+   'Editorial decision: '+(decision?.action||'NOT REVIEWED'),
+   'Decision rationale: '+(decision?.notes||'Not supplied'),
+   'H1 proposal: '+(page?.plannedH1||page?.title||''),
+   'SEO title proposal: '+(page?.plannedSeoTitle||'To be researched'),
+   'Meta description proposal: '+(page?.plannedMetaDescription||'To be researched'),
+   'Topic gaps (hypotheses): '+((page?.topicGaps||[]).join('; ')||'Not yet assessed'),
+   'SERP headings observed: '+((benchmark?.recurring||[]).slice(0,8).map(x=>x.text).join('; ')||'No benchmark loaded'),
+   'SERP questions observed: '+((benchmark?.questions||[]).slice(0,8).map(x=>x.question).join('; ')||'No benchmark loaded'),
+   'GSC matching keyword: '+(gscRows.length?gscRows.map(x=>`${x.impressions} impressions / ${x.clicks} clicks / position ${Number(x.position||0).toFixed(1)}`).join('; '):'No exact query match loaded'),
+   'Business facts provided: '+(facts||'NONE — do not invent MOQ, certifications, lead times or manufacturing capabilities'),
+   'Required human checks: verify search intent; validate company facts; check content overlap and current live page; approve headings and metadata.'
+  ];return lines.join('\n\n');
+ },[page,decision,benchmark,gscRows,facts]);
+ const [brief,setBrief]=useState(page?.contentBrief||proposed);
+ const [dirty,setDirty]=useState(false);
+ useEffect(()=>{setBrief(page?.contentBrief||proposed);setDirty(false)},[page?.id,project?.id]);
+ if(!page)return null;
+ const missing=evidence.filter(x=>!x.ready).length;
+ return <section className="panel" id="content-intelligence-brief">
+  <div className="panelhead"><span className="step">3A</span><div><h2>Content Intelligence Brief — {page.title}</h2><p>Evidence checklist and editable briefing before writing. Missing sources are not fabricated.</p></div></div>
+  <p><b>{evidence.length-missing} of {evidence.length} evidence checks available</b> · This is a preparation checklist, not an SEO quality score.</p>
+  <div className="growth-table">{evidence.map(x=><div className="v3line" key={x.name}><b>{x.ready?'✓':'○'} {x.name}</b><small>{x.detail}</small></div>)}</div>
+  <p className="hint">The proposed brief is assembled from currently loaded project information. SERP and GSC information appear only when present; research and generation remain separate actions.</p>
+  <label className="wide">Editable content brief<textarea rows={16} value={brief} onChange={e=>{setBrief(e.target.value);setDirty(true)}} /></label>
+  <div className="actions"><button className="secondary" onClick={()=>{if(dirty&&!window.confirm('Replace your unsaved edits with the current source snapshot?'))return;setBrief(proposed);setDirty(true)}}>Rebuild from current evidence</button><button className="primary" disabled={!dirty||!brief.trim()} onClick={async()=>{await onSave(brief);setDirty(false)}}>Save content brief to project</button></div>
+  <p className="hint">Saved brief remains attached to this page. Draft generation is not automatically based on this brief yet; that integration is a separate step.</p>
+ </section>
+}
