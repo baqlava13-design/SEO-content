@@ -21,6 +21,7 @@ const tasks=new Map();
 const cleanKeyword=x=>{if(typeof x!=='string'||!x.trim()||x.length>180)throw Error('Keyword must be 1–180 characters');return x.trim()};
 const findBrief=keyword=>{const files=readdirSync('briefs').filter(f=>f.startsWith(slug(keyword)+'-')&&/^.+-\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort().reverse();if(!files.length)throw Error('No brief found for this keyword. Generate one first.');return {filename:files[0],markdown:readFileSync(join('briefs',files[0]),'utf8')}};
 const googleGuard=(req,res,next)=>{if(!process.env.ADMIN_API_KEY)return res.status(503).json({error:'Set ADMIN_API_KEY on Railway to enable Google integrations'});if(req.get('x-admin-key')!==process.env.ADMIN_API_KEY)return res.status(401).json({error:'Invalid admin key'});next()};
+app.get('/api/admin/verify',googleGuard,(_req,res)=>res.json({ok:true}));
 app.get('/api/google/status',(_req,res)=>{try{res.json({...googleAccountsStatus(),adminKeyRequired:true})}catch(e){res.status(500).json({error:e.message})}});
 app.get('/api/google/connect',googleGuard,(req,res)=>{try{res.json({url:beginGoogleConnect()})}catch(e){res.status(400).json({error:e.message})}});
 app.get('/api/google/callback',async(req,res)=>{try{await finishGoogleConnect(req.query.code,req.query.state);res.type('html').send('<h2>Google account connected.</h2><p>Return to SEO Content Engine and refresh.</p>')}catch(e){res.status(400).type('text').send('Google connection failed: '+e.message)}});
@@ -77,7 +78,8 @@ app.patch('/api/growth/projects/:id/name',googleGuard,(req,res)=>{try{const p=ge
 app.post('/api/workspace/projects',async(req,res)=>{
  try{
  const projectType=req.body?.projectType==='new'?'new':'existing';
- const website=projectType==='existing'?cleanWebsite(String(req.body?.website||'')):'';
+ const website=String(req.body?.website||'').trim()?cleanWebsite(String(req.body.website).trim()):'';
+ if(projectType==='existing'&&!website)throw Error('Website URL is required for an existing website');
  const businessDescription=String(req.body?.businessDescription||'').trim().slice(0,2000);
  if(projectType==='new'&&businessDescription.length<15)throw Error('Describe the business and its services (at least 15 characters)');
  const name=String(req.body?.name||'').trim().slice(0,100)|| (website?new URL(website).hostname:'New SEO website');

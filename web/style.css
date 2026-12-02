@@ -10,3 +10,8 @@
 .admin-global input{max-width:210px;padding:9px;border:1px solid #dbe3f0;border-radius:7px;background:white}
 .admin-global .secondary{padding:9px 12px}
 @media(max-width:850px){.admin-global{justify-content:flex-start}}
+
+/* V3.4.2: shared administrator control remains visible while managing projects. */
+main>header{position:sticky;top:0;z-index:20;background:#f6f8fc;padding:14px 0;margin-top:-14px;border-bottom:1px solid #e7ebf3;box-shadow:0 6px 12px #1a326008;gap:15px;flex-wrap:wrap}
+.admin-ok{color:#16815e;font-size:12px;font-weight:700}.admin-bad{color:#b12d42;font-size:12px;font-weight:700;max-width:230px}
+.v34form>label{display:flex;flex-direction:column;gap:8px}
