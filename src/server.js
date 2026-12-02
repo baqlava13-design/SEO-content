@@ -1,7 +1,8 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {googleStatus,googleAuthorize,googleCallback,searchConsole,keywordIdeas,research,evaluateDraft} from './intelligence.js';
@@ -22,6 +23,36 @@ const cleanKeyword=x=>{if(typeof x!=='string'||!x.trim()||x.length>180)throw Err
 const findBrief=keyword=>{const files=readdirSync('briefs').filter(f=>f.startsWith(slug(keyword)+'-')&&/^.+-\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort().reverse();if(!files.length)throw Error('No brief found for this keyword. Generate one first.');return {filename:files[0],markdown:readFileSync(join('briefs',files[0]),'utf8')}};
 const googleGuard=(req,res,next)=>{if(!process.env.ADMIN_API_KEY)return res.status(503).json({error:'Set ADMIN_API_KEY on Railway to enable Google integrations'});if(req.get('x-admin-key')!==process.env.ADMIN_API_KEY)return res.status(401).json({error:'Invalid admin key'});next()};
 app.get('/api/admin/verify',googleGuard,(_req,res)=>res.json({ok:true}));
+
+// One-time disaster-recovery export. Authenticated; no OAuth credentials or API keys included.
+// SQLite's online backup API creates a consistent snapshot even in WAL mode.
+app.get('/api/admin/backup',googleGuard,async(_req,res)=>{
+ const temp=mkdtempSync(join(tmpdir(),'seo-export-'));
+ try{
+  const files=[];
+  const add=(relative,absolute)=>{
+   const size=statSync(absolute).size;
+   if(size>30_000_000)throw Error('Backup item too large: '+relative);
+   files.push({path:relative,size,base64:readFileSync(absolute).toString('base64')});
+  };
+  // Export only project JSON and briefs; never OAuth token files.
+  for(const folder of ['growth-projects','briefs']){
+   const base=join(dir,folder);
+   if(!existsSync(base))continue;
+   for(const name of readdirSync(base)){
+    if(!/^[a-zA-Z0-9._-]+$/.test(name))continue;
+    const path=join(base,name);
+    if(statSync(path).isFile()&&(name.endsWith('.json')||name.endsWith('.md')))add(folder+'/'+name,path);
+   }
+  }
+  const db=dbOpen();
+  try{const dest=join(temp,'seo.sqlite');await db.backup(dest);add('.cache/seo.sqlite',dest)}finally{db.close()}
+  res.set({'Cache-Control':'no-store','Content-Type':'application/json','Content-Disposition':'attachment; filename="seo-content-backup.json"','X-Content-Type-Options':'nosniff'});
+  res.json({format:'seo-content-backup-v1',createdAt:new Date().toISOString(),files});
+ }catch(e){if(!res.headersSent)res.status(500).json({error:'Backup failed: '+e.message})}
+ finally{rmSync(temp,{recursive:true,force:true})}
+});
+
 app.get('/api/google/status',(_req,res)=>{try{res.json({...googleAccountsStatus(),adminKeyRequired:true})}catch(e){res.status(500).json({error:e.message})}});
 app.get('/api/google/connect',googleGuard,(req,res)=>{try{res.json({url:beginGoogleConnect()})}catch(e){res.status(400).json({error:e.message})}});
 app.get('/api/google/callback',async(req,res)=>{try{await finishGoogleConnect(req.query.code,req.query.state);res.type('html').send('<h2>Google account connected.</h2><p>Return to SEO Content Engine and refresh.</p>')}catch(e){res.status(400).type('text').send('Google connection failed: '+e.message)}});
