@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import {crawlSite} from './site-crawler.js';
 import cors from 'cors';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -65,6 +66,11 @@ app.get('/api/google/search-console',googleGuard,async(req,res)=>{try{const id=S
 app.get('/api/google/project-search-console',googleGuard,async(req,res)=>{try{const p=getProject(String(req.query.projectId||''));if(!p.googleAccountId||!p.gscProperty)return res.json({available:false,reason:'No Search Console property assigned; Serper remains available',rows:[]});res.json(await googleSearchData(p.googleAccountId,p.gscProperty,{dimensions:['query','page'],maxRows:25000}))}catch(e){res.status(400).json({error:e.message})}});
 app.patch('/api/growth/projects/:id/google',googleGuard,async(req,res)=>{try{const p=getProject(req.params.id);const accountId=String(req.body?.accountId||'');const property=String(req.body?.property||'');if(accountId||property){if(!accountId||!property)throw Error('Select both account and property');const properties=await listGoogleProperties(accountId);if(!properties.some(x=>x.siteUrl===property))throw Error('Property not accessible to selected Google account')}p.googleAccountId=accountId||null;p.gscProperty=property||null;res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/google/keyword-ideas',googleGuard,async(req,res)=>{try{if(!process.env.GOOGLE_ADS_DEVELOPER_TOKEN)throw Error('Google Ads Keyword Planner is not enabled. Use Serper keyword research.');const keywords=(req.body?.keywords||[]).filter(x=>typeof x==='string').slice(0,10);if(!keywords.length)throw Error('Keywords required');res.json({ideas:await keywordIdeas(keywords,String(req.body?.language||'1000'),String(req.body?.geo||'2840'))})}catch(e){res.status(400).json({error:e.message})}});
+app.post('/api/growth/projects/:id/crawl',googleGuard,async(req,res)=>{
+ try{const p=getProject(req.params.id);if(!p.website)throw Error('Project has no website');
+ const result=await crawlSite(p.website,{limit:30});res.json(result);
+ }catch(e){res.status(400).json({error:e.message})}
+});
 app.get('/api/health',(_req,res)=>res.json({ok:true}));
 app.post('/api/brief',async(req,res)=>{
  let keyword;try{keyword=cleanKeyword(req.body?.keyword)}catch(e){return res.status(400).json({error:e.message})}
