@@ -3,3 +3,10 @@
 .v3report{padding:16px;margin:16px 0;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc;color:#334155}.v3report h3{margin:0 0 8px}.v3line{padding:7px 0;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}.v3line small{color:#64748b}.v3report small{color:#64748b}a.secondary{text-decoration:none;display:inline-flex;align-items:center}
 /* V3.4 project workspace */
 .v34form,.v34group,.v34project{display:flex;flex-direction:column;gap:12px}.v34form label,.v34admin{display:flex;flex-direction:column;gap:7px;font-size:13px;font-weight:600}.v34form input:not([type=radio]),.v34form textarea,.v34admin input,.v34confirm input{width:100%;padding:12px;border:1px solid #dce2f1;border-radius:8px;font:inherit}.v34form .actions label{display:flex;flex-direction:row;align-items:center}.v34group{border-top:1px solid #e6e9f1;margin-top:22px;padding-top:15px}.v34group h3{margin:0}.v34project{border:1px solid #e6e9f1;border-radius:10px;padding:14px}.v34project>div:first-child{display:flex;flex-direction:column;gap:4px}.v34project small{color:#69738c}.v34project .actions{display:flex;flex-wrap:wrap;gap:8px}.v34confirm{display:flex;gap:10px;flex-wrap:wrap;align-items:center;background:#f6f7fb;padding:12px;border-radius:8px}.v34confirm p{width:100%;margin:0}.v34admin{max-width:430px}
+
+/* V3.4.1 shared admin authentication */
+.admin-global{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
+.admin-global label{font-size:12px;color:#66758b;display:flex;align-items:center;gap:7px}
+.admin-global input{max-width:210px;padding:9px;border:1px solid #dbe3f0;border-radius:7px;background:white}
+.admin-global .secondary{padding:9px 12px}
+@media(max-width:850px){.admin-global{justify-content:flex-start}}
