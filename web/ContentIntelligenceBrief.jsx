@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
 // A source-aware editorial briefing, not a claim that AI or SERP analysis has run.
-export default function ContentIntelligenceBrief({project,page,gsc,onSave}){
+export default function ContentIntelligenceBrief({project,page,gsc,onSave,onGsc,onSerp,onFacts,onLive,onDecision,onRunAll,researchBusy,researchMessage}){
  const decision=project?.seoDecisions?.[page?.id];
  const gscRows=(gsc?.rows||[]).filter(r=>String(r.keyword||'').toLowerCase()===String(page?.primaryKeyword||'').toLowerCase());
  const benchmark=page?.benchmark;
@@ -12,7 +12,7 @@ export default function ContentIntelligenceBrief({project,page,gsc,onSave}){
   {name:'Google Search Console (matching query)',ready:gscRows.length>0,detail:gscRows.length?gscRows.length+' matching query rows':'No matching query data loaded'},
   {name:'SERP competitor benchmark',ready:!!benchmark?.analyzed,detail:benchmark?.analyzed?benchmark.analyzed+' competitors analyzed':'Run Research competitors & AEO questions'},
   {name:'Verified business facts (user supplied)',ready:!!facts,detail:facts?'Business facts entered; human verification still required':'Add verified business facts to the project'},
-  {name:'Live page content',ready:false,detail:'Crawler extracts metadata, not full source content; review existing text before rewriting'}
+  {name:'Live page content',ready:!!page?.livePageText,detail:page?.livePageText?`${page.livePageText.length} characters extracted — review before optimizing`:'Retrieve or paste existing page text before rewriting'}
  ],[page,decision,gscRows.length,benchmark,facts]);
  const proposed=useMemo(()=>{
   const lines=[
@@ -30,6 +30,7 @@ export default function ContentIntelligenceBrief({project,page,gsc,onSave}){
    'SERP questions observed: '+((benchmark?.questions||[]).slice(0,8).map(x=>x.question).join('; ')||'No benchmark loaded'),
    'GSC matching keyword: '+(gscRows.length?gscRows.map(x=>`${x.impressions} impressions / ${x.clicks} clicks / position ${Number(x.position||0).toFixed(1)}`).join('; '):'No exact query match loaded'),
    'Business facts provided: '+(facts||'NONE — do not invent MOQ, certifications, lead times or manufacturing capabilities'),
+   'Live page text: '+(page?.livePageText||'NOT AVAILABLE — do not assume page content'),
    'Required human checks: verify search intent; validate company facts; check content overlap and current live page; approve headings and metadata.'
   ];return lines.join('\n\n');
  },[page,decision,benchmark,gscRows,facts]);
@@ -41,10 +42,13 @@ export default function ContentIntelligenceBrief({project,page,gsc,onSave}){
  return <section className="panel" id="content-intelligence-brief">
   <div className="panelhead"><span className="step">3A</span><div><h2>Content Intelligence Brief — {page.title}</h2><p>Evidence checklist and editable briefing before writing. Missing sources are not fabricated.</p></div></div>
   <p><b>{evidence.length-missing} of {evidence.length} evidence checks available</b> · This is a preparation checklist, not an SEO quality score.</p>
-  <div className="growth-table">{evidence.map(x=><div className="v3line" key={x.name}><b>{x.ready?'✓':'○'} {x.name}</b><small>{x.detail}</small></div>)}</div>
+  <div className="growth-table">{evidence.map((x,i)=><div className="v3line" key={x.name}><b>{x.ready?'✓':'○'} {x.name}</b><small>{x.detail}</small><button type="button" className="secondary" disabled={researchBusy} onClick={[onDecision,onDecision,onGsc,onSerp,onFacts,onLive][i]}>{['Review project','Review decision','Refresh GSC','Research SERP','Edit business facts','Fetch live page text'][i]}</button></div>)}</div>
+  <div className="actions"><button className="secondary" disabled={researchBusy} onClick={onRunAll}>Run missing automatic research</button>{researchBusy&&<span className="hint">Research running…</span>}</div>
+  {researchMessage&&<p className="notice">{researchMessage}</p>}
+  <p className="hint">Business facts require your verification. A successful research run does not automatically rewrite your saved editorial brief; use Rebuild from current evidence and review before saving.</p>
   <p className="hint">The proposed brief is assembled from currently loaded project information. SERP and GSC information appear only when present; research and generation remain separate actions.</p>
   <label className="wide">Editable content brief<textarea rows={16} value={brief} onChange={e=>{setBrief(e.target.value);setDirty(true)}} /></label>
   <div className="actions"><button className="secondary" onClick={()=>{if(dirty&&!window.confirm('Replace your unsaved edits with the current source snapshot?'))return;setBrief(proposed);setDirty(true)}}>Rebuild from current evidence</button><button className="primary" disabled={!dirty||!brief.trim()} onClick={async()=>{await onSave(brief);setDirty(false)}}>Save content brief to project</button></div>
-  <p className="hint">Saved brief remains attached to this page. Draft generation is not automatically based on this brief yet; that integration is a separate step.</p>
+  <p className="hint">Saved brief remains attached to this page. The Step 3B evidence generator uses the saved brief. Rebuild and save it after research to incorporate new findings.</p>
  </section>
 }
