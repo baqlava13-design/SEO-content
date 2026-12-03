@@ -222,13 +222,28 @@ app.post('/api/growth/projects/:id/pages/:pageId/generate-evidence',googleGuard,
   if(decision?.action&&decision.action.toLowerCase()!==mode)throw Error('Generation mode must match the saved editorial decision');
   if(page.content)throw Error('This page already has a saved draft. Export or remove it manually before generating again.');
   existingText=String(req.body?.existingText||'').trim();
-  if(mode==='optimize'&&existingText.length<100)throw Error('Paste at least 100 characters of existing page content before optimizing');
+  // Missing existing text is fetched in the background task, not rejected before starting.
   if(existingText.length>35000)throw Error('Existing content must be under 35,000 characters');
   const rows=Array.isArray(req.body?.gscRows)?req.body.gscRows:[];
   gscEvidence=rows.filter(x=>String(x.keyword||'').toLowerCase()===String(page.primaryKeyword||'').toLowerCase()).slice(0,10).map(x=>({keyword:String(x.keyword).slice(0,160),clicks:Number(x.clicks)||0,impressions:Number(x.impressions)||0,position:Number(x.position)||0}));
  }catch(e){return res.status(400).json({error:e.message})}
  const task={id:crypto.randomUUID(),status:'running',step:'Preparing evidence-based draft'};tasks.set(task.id,task);res.status(202).json({id:task.id});
  (async()=>{try{
+  if(mode==='optimize'&&existingText.length<100){
+   if(String(page.livePageText||'').trim().length>=100){existingText=page.livePageText}
+   else{
+    task.step='Fetching existing page text';
+    const target=decision?.targetUrl||page.targetUrl||page.url;
+    if(!target)throw Error('No existing page URL available. Set the target URL in Website Intelligence.');
+    try{
+     const live=await fetchLivePageText(project.website,target);
+     existingText=live.content;
+     page.livePageText=live.content;
+     page.livePageSource={url:live.url,extractedAt:live.extractedAt,warning:live.warning};
+     saveProject(project);
+    }catch(e){throw Error('Could not automatically read the existing page: '+e.message+' Paste the original page text into Content Studio and try again.')}
+   }
+  }
   if(!page.benchmark){task.step='Researching SERP competitors';page.benchmark=await research(page.primaryKeyword);saveProject(project)}
   task.step='Writing from saved brief and evidence';
   const output=await writePage(project,page,{mode,editorialDecision:decision,gscEvidence,existingText});

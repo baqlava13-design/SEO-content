@@ -1,6 +1,8 @@
 import {lookup} from 'node:dns/promises';
 import {isIP} from 'node:net';
 import * as cheerio from 'cheerio';
+import {JSDOM} from 'jsdom';
+import {Readability} from '@mozilla/readability';
 
 function publicAddress(address){
  if(address.includes(':')){const a=address.toLowerCase();return !(a==='::1'||a==='::'||a.startsWith('fc')||a.startsWith('fd')||a.startsWith('fe8')||a.startsWith('fe9')||a.startsWith('fea')||a.startsWith('feb')||a.startsWith('::ffff:'));}
@@ -82,9 +84,36 @@ export async function fetchLivePageText(website,pageUrl){
  if(!String(response.headers.get('content-type')||'').includes('text/html'))throw Error('Not an HTML page');
  if(Number(response.headers.get('content-length')||0)>1000000)throw Error('HTML too large');
  const html=await response.text();if(html.length>1000000)throw Error('HTML too large');
- const $=cheerio.load(html);$('script,style,noscript,svg,nav,footer,header,form').remove();
- const main=$('main').first().length?$('main').first():$('article').first().length?$('article').first():$('body');
- const content=main.text().replace(/\s+/g,' ').trim().slice(0,35000);
- if(content.length<100)throw Error('Less than 100 characters of readable content found. Paste the live text manually.');
- return {url:current,redirects,content,characters:content.length,extractedAt:new Date().toISOString(),warning:'Automated text extraction may omit JavaScript-rendered content and may include navigation. Review before optimization.'};
+ const $=cheerio.load(html);
+ // Extract from the actual content container first. Many commercial sites have no
+ // <main> and use WordPress/Elementor sections, so body.text() is unreliable.
+ const selectors=['main','article','[itemprop="articleBody"]','.entry-content','.page-content','.elementor-location-single','.elementor-widget-theme-post-content','.site-main','#content','.content-area','.elementor'];
+ const cleanText=node=>{
+  const clone=node.clone();clone.find('script,style,noscript,svg,nav,footer,header,form,aside,[aria-hidden="true"],.menu,.navigation,.cookie-banner,.cookie-notice,.breadcrumbs').remove();
+  return clone.text().replace(/\s+/g,' ').trim();
+ };
+ let content='';let extraction='container';
+ for(const selector of selectors){
+  const matches=$(selector);if(!matches.length)continue;
+  const candidates=matches.toArray().slice(0,20).map(el=>cleanText($(el)));
+  const best=candidates.sort((a,b)=>b.length-a.length)[0]||'';
+  if(best.length>=100){content=best;break}
+ }
+ if(content.length<100){
+  try{
+   const dom=new JSDOM(html,{url:current});
+   const article=new Readability(dom.window.document).parse();
+   const readable=article?.textContent?.replace(/\s+/g,' ').trim()||'';
+   if(readable.length>=100){content=readable;extraction='readability'}
+   dom.window.close();
+  }catch{}
+ }
+ if(content.length<100){
+  // Final fallback for homepages and builder-generated landing pages.
+  const body=cleanText($('body'));
+  if(body.length>=100){content=body;extraction='body fallback'}
+ }
+ if(content.length<100)throw Error('Less than 100 characters of readable content found. The page may be JavaScript-rendered or blocked; manual text is needed.');
+ content=content.slice(0,35000);
+ return {url:current,redirects,content,characters:content.length,extraction,extractedAt:new Date().toISOString(),warning:'Automated text extraction may omit JavaScript-rendered content and may include navigation. Review before optimization.'};
 }
