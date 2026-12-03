@@ -220,7 +220,8 @@ app.post('/api/growth/projects/:id/pages/:pageId/generate-evidence',googleGuard,
   if(decision?.action?.toLowerCase()==='keep')throw Error('Editorial decision is Keep. Change the decision before generating new content.');
   if(decision?.action?.toLowerCase()==='defer'||decision?.action?.toLowerCase()==='merge')throw Error('Resolve the editorial decision before generating.');
   if(decision?.action&&decision.action.toLowerCase()!==mode)throw Error('Generation mode must match the saved editorial decision');
-  if(page.content)throw Error('This page already has a saved draft. Export or remove it manually before generating again.');
+  if(page.content&&!req.body?.replaceDraft)throw Error('Existing draft detected. Confirm regeneration in Content Studio to preserve the old draft.');
+  const originalDraft=String(page.content||'');
   existingText=String(req.body?.existingText||'').trim();
   // Missing existing text is fetched in the background task, not rejected before starting.
   if(existingText.length>35000)throw Error('Existing content must be under 35,000 characters');
@@ -249,8 +250,9 @@ app.post('/api/growth/projects/:id/pages/:pageId/generate-evidence',googleGuard,
   const output=await writePage(project,page,{mode,editorialDecision:decision,gscEvidence,existingText});
   // Re-read before saving to prevent accidental overwrite of an editor's concurrent work.
   const latest=getProject(project.id),current=latest.pages.find(x=>x.id===page.id);
-  if(!current||current.content)throw Error('Page changed while generating; draft not saved to prevent overwrite');
+  if(!current||String(current.content||'')!==originalDraft)throw Error('Page changed while generating; draft not saved to prevent overwrite');
   if(current.contentBrief!==page.contentBrief)throw Error('Brief changed during generation; draft not saved');
+  if(originalDraft){current.previousDrafts=[...(current.previousDrafts||[]),{savedAt:new Date().toISOString(),content:originalDraft,seoTitle:current.seoTitle||'',metaDescription:current.metaDescription||''}].slice(-5)}
   Object.assign(current,{content:output.markdown,seoTitle:output.seoTitle,metaDescription:output.metaDescription,faq:output.faq,
    verificationNotes:output.verificationNotes,quality:output.quality,status:'draft',editorNotes:'',
    generationEvidence:{generatedAt:new Date().toISOString(),mode,briefUsed:true,serpCompetitors:page.benchmark?.analyzed||0,
