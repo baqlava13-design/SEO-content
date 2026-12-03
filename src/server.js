@@ -71,7 +71,13 @@ app.patch('/api/growth/projects/:id/google',googleGuard,async(req,res)=>{try{con
 app.post('/api/google/keyword-ideas',googleGuard,async(req,res)=>{try{if(!process.env.GOOGLE_ADS_DEVELOPER_TOKEN)throw Error('Google Ads Keyword Planner is not enabled. Use Serper keyword research.');const keywords=(req.body?.keywords||[]).filter(x=>typeof x==='string').slice(0,10);if(!keywords.length)throw Error('Keywords required');res.json({ideas:await keywordIdeas(keywords,String(req.body?.language||'1000'),String(req.body?.geo||'2840'))})}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/growth/projects/:id/crawl',googleGuard,async(req,res)=>{
  try{const p=getProject(req.params.id);if(!p.website)throw Error('Project has no website');
- const result=await crawlSite(p.website,{limit:30});res.json(result);
+ const result=await crawlSite(p.website,{limit:30});
+ // Re-read after the network request: preserve edits made while the crawl was running.
+ const latest=getProject(req.params.id);
+ latest.siteCrawl=result;
+ latest.workflowStage=latest.workflowStage||'analysis';
+ saveProject(latest);
+ res.json(result);
  }catch(e){res.status(400).json({error:e.message})}
 });
 app.post('/api/growth/projects/:id/pages/:pageId/live-text',googleGuard,async(req,res)=>{
@@ -189,7 +195,7 @@ app.post('/api/workspace/projects',(req,res)=>{
  const existing=canonical&&listProjects().find(p=>p.website&&new URL(p.website).hostname.toLowerCase().replace(/^www\./,'')===canonical);
  if(existing)return res.json({project:getProject(existing.id),resumed:true});
  const id=slug(name).slice(0,55)+'-'+crypto.randomUUID().slice(0,8);
- const project=saveProject({id,name,projectType,website,businessDescription,market,audience,seedKeywords:[],brandFacts:'',pages:[],menu:[],strategy:'',architectureApproved:false,workflowStage:'analysis',researchCaveat:'Research has not yet been performed. No site crawl, GSC or SERP benchmark is implied.'});
+ const project=saveProject({id,name,projectType,website,businessDescription,market,audience,seedKeywords:[],brandFacts:'',pages:website?[{id:'homepage',title:'Homepage',url:'/',isHomepage:true,primaryKeyword:'',secondaryKeywords:[],intent:'commercial',type:'pillar',cluster:'homepage',priority:1,rationale:'Review the live homepage and validate its primary keyword.',status:'planned',content:'',gapAction:'review'}]:[],menu:[],strategy:'',architectureApproved:false,workflowStage:'analysis',researchCaveat:'Research has not yet been performed. No site crawl, GSC or SERP benchmark is implied.'});
  res.status(201).json({project,resumed:false});
  }catch(e){res.status(400).json({error:e.message})}
 });
@@ -197,7 +203,18 @@ app.post('/api/workspace/projects',(req,res)=>{
 app.post('/api/workspace/projects/:id/discover',(req,res)=>{
  let project;try{project=getProject(req.params.id);if(project.pages?.length)throw Error('This project already has a topical map. Existing content was not replaced.')}catch(e){return res.status(400).json({error:e.message})}
  const task={id:crypto.randomUUID(),status:'running',step:'Discovering candidate topics (AI hypotheses)'};tasks.set(task.id,task);res.status(202).json({id:task.id});
- (async()=>{try{const map=await buildMap({website:project.website,seedKeywords:[],market:project.market,audience:project.audience,businessDescription:project.businessDescription});const latest=getProject(project.id);if(latest.pages?.length)throw Error('Project now has pages; refusing to overwrite');Object.assign(latest,map,{workflowStage:'architecture',architectureApproved:false});saveProject(latest);Object.assign(task,{status:'complete',step:'Candidate topical map ready (not SERP validated)',project:latest})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
+ (async()=>{try{const map=await buildMap({website:project.website,seedKeywords:[],market:project.market,audience:project.audience,businessDescription:project.businessDescription});const latest=getProject(project.id);if(latest.pages?.some(p=>!p.isHomepage&&p.url!=='/'))throw Error('Project now has a topical map; refusing to overwrite');
+ const existingHome=latest.pages?.find(p=>p.isHomepage||p.url==='/');
+ const generatedHome=map.pages.find(p=>p.url==='/'||p.isHomepage);
+ const otherPages=map.pages.filter(p=>p!==generatedHome&&p.url!=='/');
+ const homepage=existingHome||generatedHome;
+ if(homepage){homepage.url='/';homepage.isHomepage=true;homepage.priority=1;}
+ const ids=new Set([homepage?.id,...otherPages.map(p=>p.id)]);
+ const cleanMenu=(map.menu||[]).map(g=>({...g,pageIds:(g.pageIds||[]).filter(id=>id!==homepage?.id&&id!==generatedHome?.id&&ids.has(id))}));
+ latest.pages=[...(homepage?[homepage]:[]),...otherPages];
+ latest.menu=cleanMenu;latest.strategy=map.strategy;
+ latest.workflowStage='architecture';latest.architectureApproved=false;
+ saveProject(latest);Object.assign(task,{status:'complete',step:'Candidate topical map ready (not SERP validated)',project:latest})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
 });
 app.patch('/api/growth/projects/:id/approval',(req,res)=>{try{const p=getProject(req.params.id);p.architectureApproved=req.body?.approved===true;res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 
