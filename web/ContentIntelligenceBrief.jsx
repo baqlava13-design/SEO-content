@@ -1,7 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
 // A source-aware editorial briefing, not a claim that AI or SERP analysis has run.
-export default function ContentIntelligenceBrief({project,page,gsc,onSave,onGsc,onSerp,onFacts,onLive,onDecision,onTopics,onRunAll,researchBusy,researchMessage}){
+export default function ContentIntelligenceBrief({project,page,gsc,onSave,onGsc,onSerp,onFacts,onLive,onDecision,onTopics,onRunAll,researchBusy,researchMessage,researchError,researchTask}){
  const decision=project?.seoDecisions?.[page?.id];
  const gscRows=(gsc?.rows||[]).filter(r=>String(r.keyword||'').toLowerCase()===String(page?.primaryKeyword||'').toLowerCase());
  const benchmark=page?.benchmark;
@@ -43,8 +43,8 @@ export default function ContentIntelligenceBrief({project,page,gsc,onSave,onGsc,
   <div className="panelhead"><span className="step">3A</span><div><h2>Content Intelligence Brief — {page.title}</h2><p>Evidence checklist and editable briefing before writing. Missing sources are not fabricated.</p></div></div>
   <p><b>{evidence.length-missing} of {evidence.length} evidence checks available</b> · This is a preparation checklist, not an SEO quality score.</p>
   <div className="growth-table">{evidence.map((x,i)=><div className="v3line" key={x.name}><b>{x.ready?'✓':'○'} {x.name}</b><small>{x.detail}</small><button type="button" className="secondary" disabled={researchBusy} onClick={[onTopics,onDecision,onGsc,onSerp,onFacts,onLive][i]}>{['Review topical map','Review decision','Refresh GSC','Research SERP','Edit business facts','Fetch live page text'][i]}</button></div>)}</div>
-  <div className="actions"><button className="secondary" disabled={researchBusy} onClick={onRunAll}>Run missing automatic research</button>{researchBusy&&<span className="hint">Research running…</span>}</div>
-  {researchMessage&&<p className="notice">{researchMessage}</p>}
+  <div className="actions"><button className="secondary" disabled={researchBusy} onClick={onRunAll}>Run missing automatic research</button>{researchBusy&&<span className="hint">{researchTask?.step||'Research running…'}</span>}</div>
+  {researchMessage&&<p className="notice" role="status" aria-live="polite">{researchMessage}</p>}{researchError&&<p className="notice" role="alert">Error: {researchError}</p>}
   <p className="hint">Business facts require your verification. A successful research run does not automatically rewrite your saved editorial brief; use Rebuild from current evidence and review before saving.</p>
   <p className="hint">The proposed brief is assembled from currently loaded project information. SERP and GSC information appear only when present; research and generation remain separate actions.</p>
   <label className="wide">Editable content brief<textarea rows={16} value={brief} onChange={e=>{setBrief(e.target.value);setDirty(true)}} /></label>
