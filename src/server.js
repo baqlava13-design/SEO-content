@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import {createHash,randomUUID} from 'node:crypto';
 import {crawlSite,discoverSitemap,fetchLivePageText} from './site-crawler.js';
 import cors from 'cors';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
@@ -20,6 +21,8 @@ mkdirSync(dir,{recursive:true});
 process.chdir(dir);
 mkdirSync('briefs',{recursive:true});
 const tasks=new Map();
+const pendingProjectResets=new Map();
+const projectHash=p=>createHash('sha256').update(JSON.stringify(p)).digest('hex');
 const cleanKeyword=x=>{if(typeof x!=='string'||!x.trim()||x.length>180)throw Error('Keyword must be 1–180 characters');return x.trim()};
 const findBrief=keyword=>{const files=readdirSync('briefs').filter(f=>f.startsWith(slug(keyword)+'-')&&/^.+-\d{4}-\d{2}-\d{2}\.md$/.test(f)).sort().reverse();if(!files.length)throw Error('No brief found for this keyword. Generate one first.');return {filename:files[0],markdown:readFileSync(join('briefs',files[0]),'utf8')}};
 const googleGuard=(req,res,next)=>{if(!process.env.ADMIN_API_KEY)return res.status(503).json({error:'Set ADMIN_API_KEY on Railway to enable Google integrations'});if(req.get('x-admin-key')!==process.env.ADMIN_API_KEY)return res.status(401).json({error:'Invalid admin key'});next()};
@@ -140,7 +143,34 @@ app.get('/api/growth/projects',(_req,res)=>{try{res.json(listProjects())}catch(e
 app.get('/api/growth/projects/:id',(req,res)=>{try{res.json(getProject(req.params.id))}catch(e){res.status(404).json({error:e.message})}});
 
 // V3.4: destructive actions require the existing admin API key.
-app.delete('/api/growth/projects/:id',googleGuard,(req,res)=>{try{res.json(deleteProject(req.params.id))}catch(e){res.status(404).json({error:e.message})}});
+// Project-specific reset: backup must be obtained first; no bare DELETE is permitted.
+app.post('/api/growth/projects/:id/reset-backup',googleGuard,(req,res)=>{
+ try{
+  const p=getProject(req.params.id);
+  const token=randomUUID();
+  const expiresAt=Date.now()+10*60*1000;
+  pendingProjectResets.set(token,{id:p.id,hash:projectHash(p),expiresAt});
+  res.set('Cache-Control','no-store');
+  res.json({format:'seo-content-project-backup-v1',createdAt:new Date().toISOString(),project:p,resetToken:token,expiresAt:new Date(expiresAt).toISOString()});
+ }catch(e){res.status(404).json({error:e.message})}
+});
+app.delete('/api/growth/projects/:id',googleGuard,(req,res)=>{
+ try{
+  const token=String(req.body?.resetToken||'');
+  const pending=pendingProjectResets.get(token);
+  if(!pending||pending.id!==req.params.id||Date.now()>pending.expiresAt)return res.status(409).json({error:'Download a fresh project backup before deleting.'});
+  const p=getProject(req.params.id);
+  if(projectHash(p)!==pending.hash)return res.status(409).json({error:'Project changed after backup. Download a new backup.'});
+  if(req.body?.confirmName!==(p.name||p.website||p.businessDescription||p.id))return res.status(400).json({error:'Project name confirmation does not match.'});
+  // Retain a server-side recovery copy even if the browser download was misplaced.
+  const archiveDir=join(dir,'deleted-project-backups');mkdirSync(archiveDir,{recursive:true});
+  const archivePath=join(archiveDir,p.id+'-'+Date.now()+'.json');
+  writeFileSync(archivePath,JSON.stringify({format:'seo-content-project-backup-v1',project:p,deletedAt:new Date().toISOString()},null,2),{flag:'wx',mode:0o600});
+  const result=deleteProject(req.params.id);
+  pendingProjectResets.delete(token);
+  res.json({...result,archived:true});
+ }catch(e){res.status(400).json({error:e.message})}
+});
 app.patch('/api/growth/projects/:id/name',googleGuard,(req,res)=>{try{const p=getProject(req.params.id);const name=String(req.body?.name||'').trim();if(!name||name.length>100)throw Error('Project name must be 1–100 characters');p.name=name;res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 // Website-first project setup: no seed keyword is required.
 // V3.5: persist project context before any paid AI research.
