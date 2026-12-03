@@ -1,6 +1,7 @@
 import React,{useEffect,useMemo,useState} from 'react';
 
 const isHomepage = (page,website) => {
+ if(page?.isHomepage===true)return true;
  try { const u=new URL(page?.targetUrl||page?.url||'',website); const root=new URL(website); return u.hostname.replace(/^www\./,'')===root.hostname.replace(/^www\./,'') && u.pathname.replace(/\/+/g,'/')==='/' } catch { return false }
 };
 const cleanAction = x => ['keep','optimize','create','merge','review'].includes(String(x||'').toLowerCase())?String(x).toLowerCase():'review';
@@ -12,7 +13,7 @@ function csv(rows){return rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/
 function download(name,data,type){const url=URL.createObjectURL(new Blob([data],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000)}
 export default function StrategyPlanner({project,onSave,onSelect}){
  const [plan,setPlan]=useState([]);const [menu,setMenu]=useState([]);const [phase,setPhase]=useState('foundation');const [approved,setApproved]=useState(false);const [message,setMessage]=useState('');const [saving,setSaving]=useState(false);
- useEffect(()=>{const saved=project?.executionPlan;setPlan(saved?.pages?.length?saved.pages:initialPlan(project||{}));setMenu(saved?.menu?.length?saved.menu:(project?.menu||[]).map(x=>({label:x.label,pageIds:x.pageIds||[]})));setPhase(saved?.phase||'foundation');setApproved(!!saved?.approved);setMessage('')},[project?.id]);
+ useEffect(()=>{const saved=project?.executionPlan;setPlan(saved?.pages?.length?[...saved.pages,...initialPlan(project||{}).filter(x=>!saved.pages.some(y=>y.id===x.id)).map(x=>({...x,week:Math.max(1,...saved.pages.map(y=>Number(y.week)||1))+1}))]:initialPlan(project||{}));setMenu(saved?.menu?.length?saved.menu:(project?.menu||[]).map(x=>({label:x.label,pageIds:x.pageIds||[]})));setPhase(saved?.phase||'foundation');setApproved(!!saved?.approved);setMessage('')},[project?.id]);
  const homepage=useMemo(()=>(project?.pages||[]).find(p=>isHomepage(p,project.website)),[project?.pages,project?.website]);
  const homepageIds=useMemo(()=>new Set((project?.pages||[]).filter(p=>isHomepage(p,project.website)).map(p=>p.id)),[project?.pages,project?.website]);
  const cleanMenu=groups=>groups.map(g=>({...g,pageIds:(g.pageIds||[]).filter(id=>!homepageIds.has(id))}));
