@@ -201,7 +201,7 @@ app.post('/api/workspace/projects',(req,res)=>{
 });
 // Explicit, opt-in topic discovery on an existing project. Never overwrite saved pages.
 app.post('/api/workspace/projects/:id/discover',(req,res)=>{
- let project;try{project=getProject(req.params.id);if(project.pages?.length)throw Error('This project already has a topical map. Existing content was not replaced.')}catch(e){return res.status(400).json({error:e.message})}
+ let project;try{project=getProject(req.params.id);if(project.pages?.some(p=>!p.isHomepage&&p.url!=='/'))throw Error('This project already has a topical map. Existing content was not replaced.')}catch(e){return res.status(400).json({error:e.message})}
  const task={id:crypto.randomUUID(),status:'running',step:'Discovering candidate topics (AI hypotheses)'};tasks.set(task.id,task);res.status(202).json({id:task.id});
  (async()=>{try{const map=await buildMap({website:project.website,seedKeywords:[],market:project.market,audience:project.audience,businessDescription:project.businessDescription});const latest=getProject(project.id);if(latest.pages?.some(p=>!p.isHomepage&&p.url!=='/'))throw Error('Project now has a topical map; refusing to overwrite');
  const existingHome=latest.pages?.find(p=>p.isHomepage||p.url==='/');
