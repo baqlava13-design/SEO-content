@@ -63,7 +63,21 @@ export async function fetchLivePageText(website,pageUrl){
  const site=new URL(website);const url=new URL(pageUrl,site.origin);
  if(site.protocol!=='https:'||url.protocol!=='https:'||url.hostname.toLowerCase()!==site.hostname.toLowerCase()||url.port)throw Error('Page must use HTTPS on the project website hostname');
  await validateHost(url.hostname);
- const response=await fetch(url.href,{redirect:'manual',signal:AbortSignal.timeout(10000),headers:{'user-agent':'SEOContentEngineSiteAudit/1.0','accept':'text/html'}});
+ // Follow only a small number of HTTPS redirects on the exact project hostname.
+ // Each hop is validated; never allow cross-host or private-network redirect targets.
+ let current=url.href;let response;const redirects=[];
+ for(let hop=0;hop<=4;hop++){
+  const target=new URL(current);
+  if(target.protocol!=='https:'||target.hostname.toLowerCase()!==site.hostname.toLowerCase()||(target.port&&target.port!=='443'))throw Error('Redirect left the permitted project hostname');
+  await validateHost(target.hostname);
+  response=await fetch(target.href,{redirect:'manual',signal:AbortSignal.timeout(10000),headers:{'user-agent':'SEOContentEngineSiteAudit/1.0','accept':'text/html'}});
+  if(response.status>=300&&response.status<400){
+   const location=response.headers.get('location');if(!location)throw Error('HTTP '+response.status+' without Location');
+   if(hop===4)throw Error('Too many page redirects');
+   current=new URL(location,target.href).href;redirects.push(current);continue;
+  }
+  break;
+ }
  if(!response.ok)throw Error('Page HTTP '+response.status);
  if(!String(response.headers.get('content-type')||'').includes('text/html'))throw Error('Not an HTML page');
  if(Number(response.headers.get('content-length')||0)>1000000)throw Error('HTML too large');
@@ -72,5 +86,5 @@ export async function fetchLivePageText(website,pageUrl){
  const main=$('main').first().length?$('main').first():$('article').first().length?$('article').first():$('body');
  const content=main.text().replace(/\s+/g,' ').trim().slice(0,35000);
  if(content.length<100)throw Error('Less than 100 characters of readable content found. Paste the live text manually.');
- return {url:url.href,content,characters:content.length,extractedAt:new Date().toISOString(),warning:'Automated text extraction may omit JavaScript-rendered content and may include navigation. Review before optimization.'};
+ return {url:current,redirects,content,characters:content.length,extractedAt:new Date().toISOString(),warning:'Automated text extraction may omit JavaScript-rendered content and may include navigation. Review before optimization.'};
 }
