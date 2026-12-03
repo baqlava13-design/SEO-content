@@ -57,3 +57,20 @@ export async function discoverSitemap(website){
  }
  return {urls:[...urls],sitemapsChecked:[...visited],errors,limited:urls.size>=500||queue.length>0,note:'Sitemap URLs are declarations, not proof of page existence or Google indexing.'};
 }
+
+// Read-only, bounded text extraction for a page on the configured website.
+export async function fetchLivePageText(website,pageUrl){
+ const site=new URL(website);const url=new URL(pageUrl,site.origin);
+ if(site.protocol!=='https:'||url.protocol!=='https:'||url.hostname.toLowerCase()!==site.hostname.toLowerCase()||url.port)throw Error('Page must use HTTPS on the project website hostname');
+ await validateHost(url.hostname);
+ const response=await fetch(url.href,{redirect:'manual',signal:AbortSignal.timeout(10000),headers:{'user-agent':'SEOContentEngineSiteAudit/1.0','accept':'text/html'}});
+ if(!response.ok)throw Error('Page HTTP '+response.status);
+ if(!String(response.headers.get('content-type')||'').includes('text/html'))throw Error('Not an HTML page');
+ if(Number(response.headers.get('content-length')||0)>1000000)throw Error('HTML too large');
+ const html=await response.text();if(html.length>1000000)throw Error('HTML too large');
+ const $=cheerio.load(html);$('script,style,noscript,svg,nav,footer,header,form').remove();
+ const main=$('main').first().length?$('main').first():$('article').first().length?$('article').first():$('body');
+ const content=main.text().replace(/\s+/g,' ').trim().slice(0,35000);
+ if(content.length<100)throw Error('Less than 100 characters of readable content found. Paste the live text manually.');
+ return {url:url.href,content,characters:content.length,extractedAt:new Date().toISOString(),warning:'Automated text extraction may omit JavaScript-rendered content and may include navigation. Review before optimization.'};
+}

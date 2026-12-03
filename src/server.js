@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
-import {crawlSite,discoverSitemap} from './site-crawler.js';
+import {crawlSite,discoverSitemap,fetchLivePageText} from './site-crawler.js';
 import cors from 'cors';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -69,6 +69,17 @@ app.post('/api/google/keyword-ideas',googleGuard,async(req,res)=>{try{if(!proces
 app.post('/api/growth/projects/:id/crawl',googleGuard,async(req,res)=>{
  try{const p=getProject(req.params.id);if(!p.website)throw Error('Project has no website');
  const result=await crawlSite(p.website,{limit:30});res.json(result);
+ }catch(e){res.status(400).json({error:e.message})}
+});
+app.post('/api/growth/projects/:id/pages/:pageId/live-text',googleGuard,async(req,res)=>{
+ try{
+  const p=getProject(req.params.id),page=p.pages.find(x=>x.id===req.params.pageId);
+  if(!page)throw Error('Page not found');
+  const target=p.seoDecisions?.[page.id]?.targetUrl||page.targetUrl||page.url;
+  if(!target)throw Error('No target URL for this page');
+  const result=await fetchLivePageText(p.website,target);
+  page.livePageText=result.content;page.livePageSource={url:result.url,extractedAt:result.extractedAt,warning:result.warning};
+  saveProject(p);res.json(result);
  }catch(e){res.status(400).json({error:e.message})}
 });
 app.post('/api/growth/projects/:id/sitemap',googleGuard,async(req,res)=>{
