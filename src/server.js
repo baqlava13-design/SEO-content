@@ -80,6 +80,29 @@ app.post('/api/growth/projects/:id/crawl',googleGuard,async(req,res)=>{
  res.json(result);
  }catch(e){res.status(400).json({error:e.message})}
 });
+// Register a live URL for optimization without changing existing topical-map pages or drafts.
+app.post('/api/growth/projects/:id/existing-page',googleGuard,(req,res)=>{
+ try{
+  const project=getProject(req.params.id);
+  const site=new URL(project.website);
+  const candidate=new URL(String(req.body?.url||''),site);
+  if(!['http:','https:'].includes(candidate.protocol)||candidate.hostname.replace(/^www\./,'').toLowerCase()!==site.hostname.replace(/^www\./,'').toLowerCase()||candidate.port&&candidate.port!==site.port)throw Error('URL must belong to this project website');
+  const path=candidate.pathname.replace(/\/+/g,'/').replace(/\/$/,'')||'/';
+  if(path.length>300)throw Error('Page URL is too long');
+  const normalize=value=>{try{return new URL(value||'/',site).pathname.replace(/\/+/g,'/').replace(/\/$/,'')||'/'}catch{return ''}};
+  let page=project.pages.find(x=>normalize(x.targetUrl||x.url)===path||normalize(x.url)===path);
+  if(!page){
+   if(project.pages.length>=250)throw Error('Project page limit reached');
+   const crawled=(project.siteCrawl?.pages||[]).find(x=>normalize(x.url)===path);
+   const title=String(req.body?.title||crawled?.title||path.split('/').filter(Boolean).pop()||'Homepage').slice(0,160);
+   const id='existing-'+randomUUID().slice(0,12);
+   page={id,title,url:path,isHomepage:path==='/',primaryKeyword:'',secondaryKeywords:[],intent:'commercial',type:'commercial',cluster:'existing content',priority:path==='/'?0:2,rationale:'Existing published URL. Validate search intent and primary keyword before research.',status:'planned',content:'',gapAction:'optimize',targetUrl:path};
+   project.pages.push(page);
+  }
+  saveProject(project);
+  res.json({pageId:page.id,project});
+ }catch(e){res.status(400).json({error:e.message})}
+});
 app.post('/api/growth/projects/:id/pages/:pageId/live-text',googleGuard,async(req,res)=>{
  try{
   const p=getProject(req.params.id),page=p.pages.find(x=>x.id===req.params.pageId);
