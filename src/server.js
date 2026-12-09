@@ -63,6 +63,19 @@ app.get('/api/google/status',(_req,res)=>{try{res.json({...googleAccountsStatus(
 app.get('/api/google/connect',googleGuard,(req,res)=>{try{res.json({url:beginGoogleConnect()})}catch(e){res.status(400).json({error:e.message})}});
 app.get('/api/google/callback',async(req,res)=>{try{await finishGoogleConnect(req.query.code,req.query.state);res.type('html').send('<h2>Google account connected.</h2><p>Return to SEO Content Engine and refresh.</p>')}catch(e){res.status(400).type('text').send('Google connection failed: '+e.message)}});
 app.get('/api/google/accounts',googleGuard,(_req,res)=>{try{res.json(googleAccountsStatus().accounts)}catch(e){res.status(500).json({error:e.message})}});
+// Verify live Google access instead of treating a stored token as a working connection.
+app.get('/api/google/accounts/:id/health',googleGuard,async(req,res)=>{
+ try{
+  const accounts=googleAccountsStatus().accounts;
+  if(!accounts.some(a=>a.id===req.params.id))return res.status(404).json({status:'not_connected',error:'Account not found'});
+  const properties=await listGoogleProperties(req.params.id);
+  res.set('Cache-Control','no-store').json({status:'connected',checkedAt:new Date().toISOString(),propertyCount:properties.length});
+ }catch(e){
+  const message=String(e.message||'Google authentication failed');
+  const expired=/expired|revoked|invalid_grant|token refresh|invalid credentials/i.test(message);
+  res.set('Cache-Control','no-store').status(expired?401:502).json({status:expired?'expired':'error',error:expired?'Google authorization expired or was revoked. Reconnect this Google account.':message});
+ }
+});
 app.get('/api/google/accounts/:id/properties',googleGuard,async(req,res)=>{try{res.json(await listGoogleProperties(req.params.id))}catch(e){res.status(400).json({error:e.message})}});
 app.delete('/api/google/accounts/:id',googleGuard,(req,res)=>{try{removeGoogleAccount(req.params.id);res.json({ok:true})}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/google/migrate-legacy',googleGuard,(req,res)=>{try{res.json(migrateLegacyGoogleAccount())}catch(e){res.status(400).json({error:e.message})}});
