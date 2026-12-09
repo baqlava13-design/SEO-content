@@ -343,6 +343,10 @@ app.post('/api/growth/projects/:id/pages/:pageId/generate',(req,res)=>{
  const task={id:crypto.randomUUID(),status:'running',step:'Writing full SEO page'};tasks.set(task.id,task);res.status(202).json({id:task.id});
  (async()=>{try{const page=p.pages.find(x=>x.id===req.params.pageId);assertResearch(p,page,{mode:'create',requireBrief:true});const output=await writePage(p,page);page.content=output.markdown;page.seoTitle=output.seoTitle;page.metaDescription=output.metaDescription;page.faq=output.faq;page.verificationNotes=output.verificationNotes;page.quality=output.quality;page.status='draft';saveProject(p);Object.assign(task,{status:'complete',step:'Draft ready',project:p})}catch(e){console.error('Content generation failed',e);Object.assign(task,{status:'error',error:e.message})}})();
 });
+// Public legal pages, accessible without login or API keys.
+const legalDir=join(dirname(fileURLToPath(import.meta.url)),'..','public-legal');
+app.get('/privacy',(_req,res)=>res.sendFile(join(legalDir,'privacy.html')));
+app.get('/terms',(_req,res)=>res.sendFile(join(legalDir,'terms.html')));
 // Railway-only deployment: serve the compiled React application from this Node service.
 // Resolve assets relative to the source file, not DATA_DIR (which points to the persistent volume).
 const appRoot=join(dirname(fileURLToPath(import.meta.url)),'..');
