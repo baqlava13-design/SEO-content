@@ -34,6 +34,9 @@ export default function ContentIntelligenceBrief({project,page,gsc,onSave,onGsc,
    'Required human checks: verify search intent; validate company facts; check content overlap and current live page; approve headings and metadata.'
   ];return lines.join('\n\n');
  },[page,decision,benchmark,gscRows,facts]);
+ const [validation,setValidation]=useState(null);
+ const [validationError,setValidationError]=useState('');
+ useEffect(()=>{if(!project?.id||!page?.id)return;let active=true;setValidation(null);fetch('/api/growth/projects/'+encodeURIComponent(project.id)+'/pages/'+encodeURIComponent(page.id)+'/validation?mode='+((decision?.action||page?.gapAction)==='optimize'?'optimize':'create')).then(async r=>{const data=await r.json();if(!r.ok)throw Error(data.error||'Validation unavailable');if(active){setValidation(data);setValidationError('')}}).catch(e=>{if(active)setValidationError(e.message)});return()=>{active=false}},[project,page?.id,page?.benchmark,page?.primaryKeyword,page?.livePageText,decision?.action]);
  const [brief,setBrief]=useState(page?.contentBrief||proposed);
  const [dirty,setDirty]=useState(false);
  useEffect(()=>{setBrief(page?.contentBrief||proposed);setDirty(false)},[page?.id,project?.id]);
@@ -41,6 +44,7 @@ export default function ContentIntelligenceBrief({project,page,gsc,onSave,onGsc,
  const missing=evidence.filter(x=>!x.ready).length;
  return <section className="panel" id="content-intelligence-brief">
   <div className="panelhead"><span className="step">3A</span><div><h2>Content Intelligence Brief — {page.title}</h2><p>Evidence checklist and editable briefing before writing. Missing sources are not fabricated.</p></div></div>
+  <div className="v3report"><h3>Research validation — mandatory gates</h3>{validationError&&<p role="alert">{validationError}</p>}{!validation&&!validationError&&<p>Checking saved research…</p>}{validation?.checks?.map(c=><div className="v3line" key={c.id}><b>{c.pass?'✓':'✕'} {c.label}</b><small>{c.detail}</small></div>)}{validation&&<p><b>{validation.ready?'All mandatory research gates passed. Review and save the brief.':'Brief saving locked until mandatory research checks pass.'}</b></p>}{validation?.gap?.comparedToExisting&&<><b>Existing-page term gap candidates</b><p>{validation.gap.missing.slice(0,20).map(t=>t.term).join(' · ')||'No lexical gaps identified'}</p><small>{validation.gap.notice}</small></>}</div>
   <p><b>{evidence.length-missing} of {evidence.length} evidence checks available</b> · This is a preparation checklist, not an SEO quality score.</p>
   <div className="growth-table">{evidence.map((x,i)=><div className="v3line" key={x.name}><b>{x.ready?'✓':'○'} {x.name}</b><small>{x.detail}</small><button type="button" className="secondary" disabled={researchBusy} onClick={[onTopics,onDecision,onGsc,onSerp,onFacts,onLive][i]}>{['Review topical map','Review decision','Refresh GSC','Research SERP','Edit business facts','Fetch live page text'][i]}</button></div>)}</div>
   <div className="actions"><button className="secondary" disabled={researchBusy} onClick={onRunAll}>Run missing automatic research</button>{researchBusy&&<span className="hint">{researchTask?.step||'Research running…'}</span>}</div>
@@ -48,7 +52,7 @@ export default function ContentIntelligenceBrief({project,page,gsc,onSave,onGsc,
   <p className="hint">Business facts require your verification. A successful research run does not automatically rewrite your saved editorial brief; use Rebuild from current evidence and review before saving.</p>
   <p className="hint">The proposed brief is assembled from currently loaded project information. SERP and GSC information appear only when present; research and generation remain separate actions.</p>
   <label className="wide">Editable content brief<textarea rows={16} value={brief} onChange={e=>{setBrief(e.target.value);setDirty(true)}} /></label>
-  <div className="actions"><button className="secondary" onClick={()=>{if(dirty&&!window.confirm('Replace your unsaved edits with the current source snapshot?'))return;setBrief(proposed);setDirty(true)}}>Rebuild from current evidence</button><button className="primary" disabled={!dirty||!brief.trim()} onClick={async()=>{await onSave(brief);setDirty(false)}}>Save content brief to project</button></div>
+  <div className="actions"><button className="secondary" onClick={()=>{if(dirty&&!window.confirm('Replace your unsaved edits with the current source snapshot?'))return;setBrief(proposed);setDirty(true)}}>Rebuild from current evidence</button><button className="primary" disabled={!dirty||!brief.trim()||!validation?.ready} onClick={async()=>{await onSave(brief);setDirty(false)}}>Save content brief to project</button></div>
   <p className="hint">Saved brief remains attached to this page. The Step 3B evidence generator uses the saved brief. Rebuild and save it after research to incorporate new findings.</p>
  </section>
 }

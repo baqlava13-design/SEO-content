@@ -11,6 +11,7 @@ import {googleStatus,googleAuthorize,googleCallback,searchConsole,keywordIdeas,r
 import {listProjects,getProject,saveProject,deleteProject,buildMap,writePage,cleanWebsite,planArchitecture} from './growth.js';
 import {googleAccountsStatus,beginGoogleConnect,finishGoogleConnect,listGoogleProperties,googleSearchData,removeGoogleAccount,migrateLegacyGoogleAccount} from './google-accounts.js';
 import { dbOpen, serp, page, analyze, generateBrief, renderBrief, scoreDraft, slug } from './core.js';
+import {validateResearch,assertResearch} from './research-validation.js';
 const app=express();
 app.disable('x-powered-by');
 app.use(express.json({limit:'2mb'}));
@@ -260,6 +261,7 @@ app.post('/api/growth/projects/:id/architecture',(req,res)=>{
  const task={id:crypto.randomUUID(),status:'running',step:'Reviewing topical gaps, existing URLs and metadata'};tasks.set(task.id,task);res.status(202).json({id:task.id});
  (async()=>{try{const plan=await planArchitecture(project,existingUrls);project.existingUrls=existingUrls;project.architecture=plan;for(const proposed of plan.pages){const pg=project.pages.find(p=>p.id===proposed.id);if(!pg)continue;pg.plannedH1=proposed.h1;pg.plannedSeoTitle=proposed.seoTitle;pg.plannedMetaDescription=proposed.metaDescription;pg.gapAction=proposed.action;pg.targetUrl=proposed.targetUrl;pg.topicGaps=proposed.topicGaps;pg.gapReason=proposed.reason;pg.internalLinkSuggestions=proposed.internalLinkSuggestions}saveProject(project);Object.assign(task,{status:'complete',step:'Architecture review ready',project})}catch(e){Object.assign(task,{status:'error',error:e.message})}})();
 });
+app.get('/api/growth/projects/:id/pages/:pageId/validation',(req,res)=>{try{const project=getProject(req.params.id),page=project.pages.find(p=>p.id===req.params.pageId);if(!page)return res.status(404).json({error:'Page not found'});res.json(validateResearch(project,page,{mode:String(req.query.mode||'create'),requireBrief:req.query.requireBrief==='true'}))}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/growth/projects/:id/pages/:pageId/research',(req,res)=>{
  let p;try{p=getProject(req.params.id);if(!p.pages.some(x=>x.id===req.params.pageId))throw Error('Page not found')}catch(e){return res.status(404).json({error:e.message})}
  const task={id:crypto.randomUUID(),status:'running',step:'Benchmarking Google competitors and buyer questions'};tasks.set(task.id,task);res.status(202).json({id:task.id});
@@ -271,7 +273,7 @@ app.post('/api/growth/projects/:id/pages/:pageId/produce',(req,res)=>{
  const task={id:crypto.randomUUID(),status:'running',step:'Preparing competitor benchmark'};tasks.set(task.id,task);res.status(202).json({id:task.id});
  (async()=>{try{const pg=project.pages.find(x=>x.id===req.params.pageId);
   if(!pg.benchmark||req.body?.refreshResearch===true){task.step='Researching ranking pages and AEO questions';pg.benchmark=await research(pg.primaryKeyword);saveProject(project)}
-  task.step='Writing SEO + AEO content';const output=await writePage(project,pg);
+  assertResearch(project,pg,{mode:'create',requireBrief:true});task.step='Writing SEO + AEO content';const output=await writePage(project,pg);
   Object.assign(pg,{content:output.markdown,seoTitle:output.seoTitle,metaDescription:output.metaDescription,faq:output.faq,verificationNotes:output.verificationNotes,quality:output.quality,status:'draft',editorNotes:''});
   saveProject(project);Object.assign(task,{status:'complete',step:'Draft ready for human review',project,selectedPageId:pg.id});
  }catch(e){console.error('Produce page failed',e);Object.assign(task,{status:'error',error:e.message})}})();
@@ -316,6 +318,8 @@ app.post('/api/growth/projects/:id/pages/:pageId/generate-evidence',googleGuard,
    }
   }
   if(!page.benchmark){task.step='Researching SERP competitors';page.benchmark=await research(page.primaryKeyword);saveProject(project)}
+  if(mode==='optimize'&&existingText.length>=100){page.livePageText=existingText;saveProject(project)}
+  assertResearch(project,page,{mode,requireBrief:true});
   task.step='Writing from saved brief and evidence';
   const output=await writePage(project,page,{mode,editorialDecision:decision,gscEvidence,existingText});
   // Re-read before saving to prevent accidental overwrite of an editor's concurrent work.
@@ -333,11 +337,11 @@ app.post('/api/growth/projects/:id/pages/:pageId/generate-evidence',googleGuard,
 });
 app.patch('/api/growth/projects/:id', (req,res)=>{try{const p=getProject(req.params.id);const updates=req.body||{};if(typeof updates.brandFacts==='string')p.brandFacts=updates.brandFacts.slice(0,4000);
  if(updates.executionPlan!==undefined){const plan=updates.executionPlan;if(!plan||!Array.isArray(plan.pages)||!Array.isArray(plan.menu)||plan.pages.length>250||plan.menu.length>20)throw Error('Invalid execution plan');const ids=new Set((p.pages||[]).map(x=>x.id));if(plan.pages.some(x=>!ids.has(x.id)||!Number.isInteger(Number(x.week))||Number(x.week)<1||Number(x.week)>52||!['review','keep','optimize','create','merge'].includes(x.action)))throw Error('Invalid page action or schedule');if(plan.menu.some(m=>typeof m.label!=='string'||m.label.length>100||!Array.isArray(m.pageIds)||m.pageIds.some(id=>!ids.has(id))))throw Error('Invalid menu');if(plan.approved&&(plan.pages.some(x=>x.action==='review')||Object.values(plan.pages.reduce((o,x)=>(o[x.week]=(o[x.week]||0)+1,o),{})).some(n=>n>3)))throw Error('Resolve Review actions and weekly capacity before approval');const homepageIds=new Set((p.pages||[]).filter(pg=>{try{const u=new URL(pg.targetUrl||pg.url||'',p.website);return u.hostname.replace(/^www\./,'')===new URL(p.website).hostname.replace(/^www\./,'')&&u.pathname.replace(/\/+/g,'/')==='/'}catch{return false}}).map(pg=>pg.id));p.executionPlan={version:1,weeklyCapacity:3,phase:plan.phase==='expansion'?'expansion':'foundation',approved:plan.approved===true,menu:plan.menu.map(m=>({label:m.label,pageIds:m.pageIds.filter(id=>!homepageIds.has(id))})),pages:plan.pages.map(x=>({id:x.id,week:Number(x.week),action:x.action,done:x.done===true})),updatedAt:new Date().toISOString()};}
- if(Array.isArray(updates.pages)){for(const u of updates.pages){const page=p.pages.find(x=>x.id===u.id);if(page){if(u.status==='approved'&&(!page.content||!page.editorNotes?.trim()))throw Error('Review and edit content; record human editorial sign-off before approval');for(const key of ['title','primaryKeyword','url','status','priority','content','editorNotes','plannedH1','plannedSeoTitle','plannedMetaDescription','gapAction','targetUrl','contentBrief'])if(u[key]!==undefined)page[key]=u[key]}}}res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
+ if(Array.isArray(updates.pages)){for(const u of updates.pages){const page=p.pages.find(x=>x.id===u.id);if(page){if(u.contentBrief!==undefined)assertResearch(p,page,{mode:(p.seoDecisions?.[page.id]?.action||page.gapAction)==='optimize'?'optimize':'create'});if(u.status==='approved'&&(!page.content||!page.editorNotes?.trim()))throw Error('Review and edit content; record human editorial sign-off before approval');for(const key of ['title','primaryKeyword','url','status','priority','content','editorNotes','plannedH1','plannedSeoTitle','plannedMetaDescription','gapAction','targetUrl','contentBrief'])if(u[key]!==undefined)page[key]=u[key]}}}res.json(saveProject(p))}catch(e){res.status(400).json({error:e.message})}});
 app.post('/api/growth/projects/:id/pages/:pageId/generate',(req,res)=>{
  let p;try{p=getProject(req.params.id);if(!p.pages.some(x=>x.id===req.params.pageId))throw Error('Page not found')}catch(e){return res.status(404).json({error:e.message})}
  const task={id:crypto.randomUUID(),status:'running',step:'Writing full SEO page'};tasks.set(task.id,task);res.status(202).json({id:task.id});
- (async()=>{try{const page=p.pages.find(x=>x.id===req.params.pageId);if(!page.benchmark)throw Error('Run competitor research first for this page');const output=await writePage(p,page);page.content=output.markdown;page.seoTitle=output.seoTitle;page.metaDescription=output.metaDescription;page.faq=output.faq;page.verificationNotes=output.verificationNotes;page.quality=output.quality;page.status='draft';saveProject(p);Object.assign(task,{status:'complete',step:'Draft ready',project:p})}catch(e){console.error('Content generation failed',e);Object.assign(task,{status:'error',error:e.message})}})();
+ (async()=>{try{const page=p.pages.find(x=>x.id===req.params.pageId);assertResearch(p,page,{mode:'create',requireBrief:true});const output=await writePage(p,page);page.content=output.markdown;page.seoTitle=output.seoTitle;page.metaDescription=output.metaDescription;page.faq=output.faq;page.verificationNotes=output.verificationNotes;page.quality=output.quality;page.status='draft';saveProject(p);Object.assign(task,{status:'complete',step:'Draft ready',project:p})}catch(e){console.error('Content generation failed',e);Object.assign(task,{status:'error',error:e.message})}})();
 });
 // Railway-only deployment: serve the compiled React application from this Node service.
 // Resolve assets relative to the source file, not DATA_DIR (which points to the persistent volume).

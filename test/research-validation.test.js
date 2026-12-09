@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateResearch,assertResearch} from '../src/research-validation.js';
+const page={id:'a',url:'/custom-socks/',primaryKeyword:'custom socks',livePageText:'custom socks materials knitting sizing '.repeat(15),contentBrief:'An editorial brief '.repeat(15),benchmark:{keyword:'custom socks',measuredAt:new Date().toISOString(),analyzed:3,terms:Array.from({length:6},(_,i)=>({term:'term'+i})),recurring:[{text:'materials'},{text:'production'}],competitors:[1,2,3].map(i=>({url:'https://example.com/'+i,wordCount:600}))}};
+const project={pages:[page]};
+test('valid evidence passes',()=>assert.equal(validateResearch(project,page,{mode:'optimize',requireBrief:true}).ready,true));
+test('missing competitor evidence blocks',()=>{const p={...page,benchmark:{...page.benchmark,competitors:[]}};assert.equal(validateResearch(project,p).ready,false);assert.throws(()=>assertResearch(project,p),/Competitor extraction/)});
+test('stale keyword benchmark blocks',()=>{const p={...page,primaryKeyword:'different keyword'};assert.equal(validateResearch(project,p).ready,false)});
+test('duplicate keyword blocks',()=>{const p={...project,pages:[page,{id:'b',primaryKeyword:'custom socks'}]};assert.equal(validateResearch(p,page).ready,false)});
+test('optimization requires original text',()=>{const p={...page,livePageText:'',content:''};assert.equal(validateResearch(project,p,{mode:'optimize'}).ready,false)});
+test('GSC remains optional',()=>assert.equal(validateResearch(project,page).ready,true));
